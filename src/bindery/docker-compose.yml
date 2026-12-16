@@ -33,20 +33,22 @@ services:
     image: dinkeyes/bindery:4.3.2
     container_name: __APP_ID__
     restart: unless-stopped
-    # user: "0:0" is DELIBERATE and
-    # required by the upstream image
-    # design: its entrypoint must
-    # start as root to create the
-    # abc user matching PUID/PGID
-    # and fix ownership of the six
-    # app data folders below, then
-    # it drops privileges with gosu
-    # to uid/gid 1000 and the server
-    # itself runs unprivileged. This
-    # root-start reason is disclosed
-    # in the .lang and in the
-    # listing Remarks.
-    user: "0:0"
+    # Non-root (uid 1000) by
+    # design (V1 rectification,
+    # 4.3.2-1): the upstream
+    # entrypoint only creates the
+    # abc user, chowns the six app
+    # data folders and drops to
+    # that user with gosu, so it is
+    # bypassed entirely and
+    # gunicorn runs directly as uid
+    # 1000 (see entrypoint below).
+    # The TOS installer chowns the
+    # six app data folders to this
+    # UID. No privileged mode, no
+    # added capabilities and no
+    # docker socket.
+    user: "1000:1000"
     # Six mounts, all inside the app
     # data folder: config/ is
     # /app/config (settings.json,
@@ -116,13 +118,15 @@ services:
     # account or secret is packaged.
     ports:
       - "18653:5000"
-    # PUID/PGID are the upstream
-    # documented permission ids:
-    # the entrypoint creates the abc
-    # user with them, chowns the app
-    # data folders and drops to them
-    # with gosu. No secret is
-    # written in this file.
+    # PUID/PGID are not used: the
+    # upstream entrypoint that read
+    # them is bypassed (see below).
+    # PYTHONDONTWRITEBYTECODE stops
+    # __pycache__ writes into the
+    # image tree; HOME/TMPDIR point
+    # conversion helpers at /tmp.
+    # No secret is written in this
+    # file.
     # Third-party API disclosure:
     # there is no telemetry and no
     # version check, and the Apprise
@@ -147,18 +151,34 @@ services:
     # preferable.
     environment:
       - TZ=${TZ:-Asia/Shanghai}
-      - PUID=1000
-      - PGID=1000
+      - PYTHONDONTWRITEBYTECODE=1
+      - HOME=/tmp
+      - TMPDIR=/tmp
     # The image's own health probe
     # (curl GET of /health, which
     # returns {"status": "ok"}),
     # restated with --noproxy and
     # 127.0.0.1 so a proxy variable
     # in the environment cannot
-    # divert it. No command
-    # override: the image
-    # entrypoint boots the server
-    # as-is (gunicorn on port 5000).
+    # divert it. The entrypoint
+    # below runs gunicorn directly
+    # with the same arguments as
+    # the image Cmd (see
+    # entrypoint), on port 5000.
+    # Entrypoint bypass (V1 rectification): the upstream
+    # entrypoint.sh only creates the abc user, chowns the
+    # six app data folders and drops to that user with
+    # gosu, so it is bypassed and the image Cmd (gunicorn)
+    # is run directly as uid 1000. The sh -c form is
+    # deliberate: a bare JSON-array entrypoint would have
+    # the image Cmd appended to it by Docker/Compose and
+    # the gunicorn line would be doubled. With sh -c the
+    # image Cmd lands as unused positional parameters.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        exec gunicorn --workers 1 --bind 0.0.0.0:5000 --timeout 300 --worker-tmp-dir /dev/shm --no-control-socket app:app
     healthcheck:
       test: ["CMD", "curl", "--noproxy", "*", "-fsS", "http://127.0.0.1:5000/health"]
       interval: 30s
