@@ -169,16 +169,12 @@ services:
     # entrypoint.sh only creates the abc user, chowns the
     # six app data folders and drops to that user with
     # gosu, so it is bypassed and the image Cmd (gunicorn)
-    # is run directly as uid 1000. The sh -c form is
-    # deliberate: a bare JSON-array entrypoint would have
-    # the image Cmd appended to it by Docker/Compose and
-    # the gunicorn line would be doubled. With sh -c the
-    # image Cmd lands as unused positional parameters.
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        exec gunicorn --workers 1 --bind 0.0.0.0:5000 --timeout 300 --worker-tmp-dir /dev/shm --no-control-socket app:app
+    # is run directly as uid 1000. A Compose entrypoint:
+    # clears the image Cmd, so the gunicorn line below is
+    # the whole command (verified this run: podman echo
+    # test showed the image Cmd is not appended, and the
+    # Docker/Compose docs state the same).
+    entrypoint: ["gunicorn", "--workers", "1", "--bind", "0.0.0.0:5000", "--timeout", "300", "--worker-tmp-dir", "/dev/shm", "--no-control-socket", "app:app"]
     healthcheck:
       test: ["CMD", "curl", "--noproxy", "*", "-fsS", "http://127.0.0.1:5000/health"]
       interval: 30s
